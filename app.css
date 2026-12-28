@@ -264,3 +264,21 @@ canvas.candles { width: 100%; height: 210px; display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.setting-edit { padding: 10px 0; border-bottom: 0.5px solid var(--sep); }
+.setting-edit:last-child { border-bottom: 0; }
+.setting-edit label { display: block; color: var(--muted, rgba(235,235,245,0.6)); font-size: 13px; margin-bottom: 6px; }
+.setting-pair { display: flex; gap: 8px; align-items: center; }
+.setting-pair input[type="range"] { flex: 1; min-height: 44px; }
+.setting-pair input[type="number"], .setting-edit input[type="text"] {
+  width: 96px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: #2c2c2e;
+  color: #fff;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.setting-edit input[type="text"] { width: 100%; }
+.setting-error { color: #ff453a; font-size: 13px; margin-top: 6px; }

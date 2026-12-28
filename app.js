@@ -31,8 +31,169 @@
     screen: null,
     lastOkTs: null,
     retrySec: 0,
-    bufToggle: false
+    bufToggle: false,
+    settings: {},
+    settingError: null
   };
+
+
+  const STEP12 = [
+    ["scanner", "scanner.min_liquidity_usd", 0, 1000000],
+    ["scanner", "scanner.max_top10_pct", 0, 100],
+    ["scanner", "scanner.max_h1_change_pct", 0, 2000],
+    ["scanner", "scanner.poll_s", 5, 600],
+    ["scanner", "scanner.min_pool_age_min", 0, 1440],
+    ["scanner", "scanner.max_wait_min", 1, 1440],
+    ["scanner", "scanner.runner_h24_pct", 0, 10000],
+    ["scanner", "scanner.min_holders_growth_pct", -100, 10000],
+    ["analyst", "analyst.max_dev_pct", 0, 100],
+    ["analyst", "analyst.max_top10_pct", 0, 100],
+    ["analyst", "analyst.min_lp_locked_pct", 0, 100],
+    ["analyst", "analyst.max_bundled", 0, 100],
+    ["analyst", "analyst.max_delegated_accounts", 0, 1000],
+    ["analyst", "analyst.retries", 0, 10],
+    ["analyst", "analyst.min_score", 0, 100],
+    ["analyst", "analyst.alive_volume_h1", 0, 10000000],
+    ["analyst", "analyst.fast_curve_min", 0, 240],
+    ["analyst", "analyst.max_fresh_pct", 0, 100],
+    ["analyst", "analyst.organic_unique_h1", 0, 10000],
+    ["analyst", "analyst.organic_buys_h1", 0, 1000000],
+    ["analyst", "analyst.bundled_penalty", 0, 1],
+    ["analyst", "analyst.flush_sell_ratio", 0, 20],
+    ["analyst", "analyst.chase_h1_pct", 0, 2000],
+    ["social", "social.social_weight", 0, 1],
+    ["social", "social.social_max_per_h", 0, 200],
+    ["social", "social.social_timeout_s", 5, 600],
+    ["social", "social.shill_cut", 0, 1],
+    ["brain", "brain.risk_per_trade_pct", 0, 100],
+    ["brain", "brain.full_size_score", 0, 100],
+    ["brain", "brain.below_full_pct", 0, 100],
+    ["brain", "brain.max_pool_pct", 0, 100],
+    ["brain", "brain.min_ticket_usd", 0, 10000],
+    ["brain", "brain.max_ticket_usd", 2, 10000],
+    ["brain", "brain.max_trades_night", 0, 500],
+    ["executor", "executor.dip_pct", 0, 100],
+    ["executor", "executor.dip_window_min", 1, 240],
+    ["executor", "executor.dip_wait_min", 1, 240],
+    ["executor", "executor.crash_pct", 0, 100],
+    ["executor", "executor.tp_x", 1, 20],
+    ["executor", "executor.tp_sell_pct", 0, 100],
+    ["executor", "executor.trail_pct", 0, 100],
+    ["executor", "executor.recheck_liq_drop_pct", 0, 100],
+    ["executor", "executor.recheck_price_up_pct", 0, 100],
+    ["executor", "executor.quote_timeout_s", 1, 120],
+    ["executor", "executor.verify_timeout_s", 1, 120],
+    ["risk", "risk.poll_s", 1, 120],
+    ["risk", "risk.stop_pct", 0, 100],
+    ["risk", "risk.timeout_h", 0.1, 24],
+    ["risk", "risk.timeout_min_gain_pct", 0, 100],
+    ["risk", "risk.night_loss_stop_pct", 0, 100],
+    ["desk", "desk.mode", null, null],
+    ["desk", "desk.paper_start_cash", 1, 1000000],
+    ["desk", "desk.night_start", null, null],
+    ["desk", "desk.lock_time", null, null],
+    ["desk", "desk.report_time", null, null],
+    ["desk", "desk.notifier", null, null],
+    ["desk", "desk.fomo_handle", null, null],
+    ["desk", "desk.withdraw_address", null, null],
+    ["desk", "desk.rpc_url", null, null],
+    ["desk", "desk.push_rejects", null, null],
+    ["desk", "desk.fee_pct", 0, 5]
+  ];
+
+  function settingRangeMessage(key, value) {
+    const spec = STEP12.find((row) => row[1] === key);
+    if (!spec) return "";
+    const lo = spec[2], hi = spec[3];
+    if (lo != null && hi != null) {
+      const num = Number(value);
+      if (value === "" || !Number.isFinite(num) || num < lo || num > hi) return key + " range is " + lo + "–" + hi;
+      return "";
+    }
+    const text = String(value == null ? "" : value).trim();
+    if (key === "desk.night_start" || key === "desk.lock_time" || key === "desk.report_time") {
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text)) return key + " range is HH:MM";
+    }
+    if (key === "desk.notifier" && text !== "telegram" && text !== "webpush") return key + " range is telegram or webpush";
+    if (key === "desk.push_rejects" && !["true", "false", "1", "0", "yes", "no", "on", "off"].includes(text.toLowerCase())) {
+      return key + " range is true or false";
+    }
+    if (key === "desk.rpc_url" && !/^https?:\/\/[^\s/]+/.test(text)) return key + " range is an http(s) URL";
+    return "";
+  }
+
+  function settingControl(key, lo, hi) {
+    const shown = st.settings[key] == null ? "" : String(st.settings[key]);
+    const err = st.settingError && st.settingError.key === key
+      ? `<div class="setting-error">${esc(st.settingError.message)}</div>` : "";
+    if (key === "desk.mode") {
+      return `<div class="setting-edit"><label>${esc(key)}</label><div class="setting-val">${esc(shown || "PAPER")}</div></div>`;
+    }
+    if (lo == null) {
+      return `<div class="setting-edit"><label>${esc(key)}</label><input type="text" data-setting="${esc(key)}" value="${esc(shown)}">${err}</div>`;
+    }
+    return `<div class="setting-edit"><label>${esc(key)} · ${esc(lo)}–${esc(hi)}</label><div class="setting-pair">
+      <input type="range" min="${lo}" max="${hi}" step="any" data-setting-range="${esc(key)}" value="${esc(shown === "" ? lo : shown)}">
+      <input type="number" min="${lo}" max="${hi}" step="any" data-setting="${esc(key)}" value="${esc(shown)}">
+    </div>${err}</div>`;
+  }
+
+  function settingsGroupsHtml() {
+    const groups = ["scanner", "analyst", "social", "brain", "executor", "risk", "desk"];
+    return groups.map((g) => {
+      const rows = STEP12.filter((row) => row[0] === g).map((row) => settingControl(row[1], row[2], row[3])).join("");
+      return `<div class="card"><div class="bot-head"><span class="bot-name">${esc(g[0].toUpperCase() + g.slice(1))}</span></div>${rows}</div>`;
+    }).join("");
+  }
+
+  async function sbPost(table, body) {
+    const key = CFG.SUPABASE_ANON_KEY || CFG.SUPABASE_PUBLISHABLE_KEY || "";
+    const r = await fetch(`${CFG.SUPABASE_URL}/rest/v1/${table}`, {
+      method: "POST",
+      headers: { apikey: key, Authorization: "Bearer " + st.sbToken, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify(body)
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.message || ("HTTP " + r.status));
+    }
+  }
+
+  async function commitSetting(key, value) {
+    const message = settingRangeMessage(key, value);
+    if (message) {
+      st.settingError = { key, message };
+      renderAccount();
+      return;
+    }
+    st.settingError = null;
+    try {
+      if (st.transport === "supabase") {
+        await sbPost("desk_commands", { action: "settings", payload: { key, value } });
+      } else if (st.transport === "local") {
+        await apiPost("/api/settings", { key, value });
+      }
+      st.settings[key] = value;
+    } catch (err) {
+      st.settingError = { key, message: err.message || "Could not save" };
+    }
+    renderAccount();
+  }
+
+  function bindSettings() {
+    const root = $("account-body");
+    if (!root) return;
+    root.querySelectorAll("[data-setting]").forEach((el) => {
+      el.addEventListener("change", () => commitSetting(el.getAttribute("data-setting"), el.value));
+    });
+    root.querySelectorAll("[data-setting-range]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const num = el.parentElement && el.parentElement.querySelector("[data-setting]");
+        if (num) num.value = el.value;
+      });
+      el.addEventListener("change", () => commitSetting(el.getAttribute("data-setting-range"), el.value));
+    });
+  }
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -137,13 +298,14 @@
         st.orders = ords.rows || [];
         st.screen = { url: '/api/screen.jpg?token=' + encodeURIComponent(st.appToken) + '&_=' + Date.now(), ts: Date.now() / 1000 };
       } else if (st.transport === 'supabase') {
-        const [sRows, cRows, aRows, oRows, coinRows, scrRows] = await Promise.all([
+        const [sRows, cRows, aRows, oRows, coinRows, scrRows, setRows] = await Promise.all([
           sbGet('desk_state', 'id=eq.1&select=data,updated_at'),
           sbGet('desk_chart', 'select=range,points,marks,updated_at'),
           sbGet('desk_activity', 'select=*&order=ts.desc&limit=50'),
           sbGet('desk_orders', 'select=*&order=ts.desc&limit=50'),
           sbGet('desk_coin', 'select=mint,data,updated_at&limit=50'),
-          sbGet('desk_screen', 'id=eq.1&select=jpeg_b64,ts')
+          sbGet('desk_screen', 'id=eq.1&select=jpeg_b64,ts'),
+          sbGet('desk_settings', 'select=key,value,min_value,max_value,range_text')
         ]);
         if (sRows && sRows[0] && sRows[0].data) st.state = sRows[0].data;
         (cRows || []).forEach((r) => { st.charts[r.range] = { range: r.range, points: r.points || [], marks: r.marks || [] }; });
@@ -151,6 +313,9 @@
         st.orders = oRows || [];
         (coinRows || []).forEach((r) => { if (r.data) st.coins[r.mint] = r.data; });
         st.screen = (scrRows && scrRows[0] && scrRows[0].jpeg_b64) ? scrRows[0] : null;
+        const map = {};
+        (setRows || []).forEach((r) => { map[r.key] = r.value; });
+        st.settings = map;
       }
       st.lastOkTs = Date.now();
       st.retrySec = 0;
@@ -191,7 +356,11 @@
     if (st.tab === 'home') renderHome();
     if (st.tab === 'bots') renderBots();
     if (st.tab === 'activity') renderActivity();
-    if (st.tab === 'account') renderAccount();
+    if (st.tab === 'account') {
+      const active = document.activeElement;
+      const editing = active && $("account-body") && $("account-body").contains(active) && (active.tagName === "INPUT");
+      if (!editing) renderAccount();
+    }
   }
 
   function renderHome() {
@@ -402,20 +571,14 @@
         </div>
       </div>
 
-      <div class="card">
-        <div class="bot-head"><span class="bot-name">Key limits</span><span class="muted" style="font-size:12px">${st.transport === 'supabase' ? 'Change via Telegram "set ..."' : 'Validated'}</span></div>
-        <div class="setting-row"><span class="muted">Min liquidity</span><span class="setting-val">$20,000</span></div>
-        <div class="setting-row"><span class="muted">Min score / Full size</span><span class="setting-val">70 / 80+</span></div>
-        <div class="setting-row"><span class="muted">Risk stop (Plan B)</span><span class="setting-val">-22%</span></div>
-        <div class="setting-row"><span class="muted">Max ticket (nights 1-3)</span><span class="setting-val">$25</span></div>
-        <div class="setting-row"><span class="muted">Night loss stop</span><span class="setting-val">-30% (RED -10%)</span></div>
-      </div>
+${settingsGroupsHtml()}
 
       <div class="card">
         <div class="setting-row"><span class="muted">Signed in</span><span class="setting-val">${esc(st.sbEmail || (st.transport === 'local' ? 'Local token' : '—'))}</span></div>
         <div class="btn-row"><button id="btn-signout" class="btn btn-danger">Sign out</button></div>
       </div>
     `;
+    bindSettings();
   }
 
   // ---- Coin & Audit sheets ----
