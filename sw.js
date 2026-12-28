@@ -1,38 +1,32 @@
-/* Home-screen shell cache. Never caches Supabase responses. */
-const CACHE = "desk-shell-v10";
-const SHELL = [
-  "./",
-  "./index.html",
-  "./app.css",
-  "./app.js",
-  "./chart.js",
-  "./links.js",
-  "./config.js",
-  "./manifest.json",
-  "./icons/apple-touch-icon.png",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-];
+const CACHE = 'desk-shell-v1';
+const ASSETS = ['./', './index.html', './app.css', './app.js', './chart.js', './config.js', './manifest.json'];
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  self.skipWaiting();
 });
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
-  );
+self.addEventListener('activate', (e) => {
+  e.waitUntil(self.clients.claim());
 });
 
-self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  if (event.request.method !== "GET") return;
-  event.respondWith(
-    fetch(event.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
-      return res;
-    }).catch(() => caches.match(event.request).then((hit) => hit || caches.match("./index.html")))
-  );
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || e.request.url.includes('/api/') || e.request.url.includes('/rest/v1/')) return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+});
+
+self.addEventListener('push', (e) => {
+  let d = { title: 'Grok Bot · now', body: 'Desk update', url: './' };
+  try { d = Object.assign(d, e.data ? e.data.json() : {}); } catch (_) {}
+  e.waitUntil(self.registration.showNotification(d.title, {
+    body: d.body,
+    icon: './icons/icon-192.png',
+    data: { url: d.url || './' }
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || './';
+  e.waitUntil(self.clients.openWindow(url));
 });

@@ -8,16 +8,157 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Desk">
   <meta name="theme-color" content="#000000">
-  <title>Desk</title>
+  <title>Overnight Desk</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div id="app"></div>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <header class="navbar">
+    <div class="nav-left">
+      <button id="nav-avatar" class="icon-btn" aria-label="Account"><span class="avatar">DB</span></button>
+      <span class="brand">Grok Bot &rsaquo;</span>
+    </div>
+    <div class="nav-right">
+      <button id="nav-search" class="icon-btn" aria-label="Search">&#x1F50D;</button>
+      <button id="nav-bell" class="icon-btn" aria-label="Notifications">&#x1F514;<span id="bell-dot" class="bell-dot hidden"></span></button>
+    </div>
+  </header>
+
+  <div id="search-bar" class="search-bar hidden">
+    <input id="search-input" type="search" placeholder="Search coin name, symbol, or mint">
+  </div>
+  <div id="offline-banner" class="offline-banner hidden"></div>
+
+  <main>
+    <!-- Auth / Desk Link gate -->
+    <section id="view-auth" class="hidden">
+      <div class="card">
+        <h2 style="margin:0 0 6px">Sign in to Overnight Desk</h2>
+        <p class="muted" style="margin:0 0 12px">Plan B uses Supabase Auth with your allowlisted email. Or paste your local desk link below.</p>
+        <label class="muted" for="auth-email">Allowlisted email</label>
+        <input id="auth-email" class="field" type="email" autocomplete="email" placeholder="you@example.com">
+        <label class="muted" for="auth-pass" style="display:block;margin-top:10px">Password (optional — leave blank for magic link)</label>
+        <input id="auth-pass" class="field" type="password" autocomplete="current-password" placeholder="Optional password">
+        <div class="btn-row">
+          <button id="btn-auth-go" class="btn btn-primary">Sign in / Send link</button>
+        </div>
+        <p id="auth-msg" class="muted" style="margin:10px 0 0;font-size:13px"></p>
+      </div>
+      <div class="card">
+        <label class="muted" for="desk-link-input">Local desk link (Plan A)</label>
+        <input id="desk-link-input" class="field" type="text" placeholder="Paste your desk link">
+        <div class="btn-row">
+          <button id="btn-save-link" class="btn">Use local desk link</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- HOME -->
+    <section id="view-home">
+      <div id="home-loading" class="hidden">
+        <div class="skel" style="height:64px;width:65%;margin-bottom:10px"></div>
+        <div class="skel" style="height:22px;width:45%;margin-bottom:18px"></div>
+        <div class="skel" style="height:180px;margin-bottom:16px"></div>
+        <div class="skel" style="height:190px"></div>
+      </div>
+      <div id="home-body">
+        <div class="bal-row">
+          <div id="balance-num" class="balance num">$100.00</div>
+          <span id="paper-badge-home" class="pill pill-paper">PAPER</span>
+        </div>
+        <div class="sub-row">
+          <span id="today-pct" class="today-pct pos num">+0.00%</span>
+          <span class="muted">today</span>
+          <span id="mult-pill" class="pill pill-green num">1.00&times;</span>
+          <span id="market-pill" class="pill pill-grey">Green market</span>
+        </div>
+
+        <div class="chart-wrap">
+          <canvas id="balance-chart" class="chart"></canvas>
+          <div class="range-row" id="range-row">
+            <button class="range-btn active" data-range="LIVE">LIVE</button>
+            <button class="range-btn" data-range="1H">1H</button>
+            <button class="range-btn" data-range="4H">4H</button>
+            <button class="range-btn" data-range="1D">1D</button>
+            <button class="range-btn" data-range="1W">1W</button>
+            <button class="range-btn" data-range="ALL">ALL</button>
+          </div>
+        </div>
+
+        <div id="live-screen-card" class="live-card">
+          <div class="live-frame-box">
+            <div class="live-top">
+              <span id="live-status-chip" class="live-chip"><span class="dot dot-grey"></span>Last frame —</span>
+              <span id="live-lane-chip" class="live-chip">Idle</span>
+            </div>
+            <img id="live-img-a" alt="Bot screen">
+            <img id="live-img-b" alt="Bot screen">
+            <div id="live-placeholder" class="live-placeholder">Waiting for live frame (Plan B updates every 15s)</div>
+          </div>
+          <div class="live-foot">
+            <span id="live-last-order" class="muted">Waiting for the first trade</span>
+            <span id="live-checks" class="checks muted"></span>
+          </div>
+        </div>
+
+        <div class="sec-head">
+          <h2 id="bots-heading">Bots &middot; 5 running</h2>
+          <button data-goto="bots">See all</button>
+        </div>
+        <div id="home-bots" class="carousel"></div>
+
+        <div class="sec-head">
+          <h2 id="positions-heading">Open positions</h2>
+        </div>
+        <div id="home-positions"></div>
+
+        <div class="sec-head">
+          <h2>Activity</h2>
+          <button data-goto="activity">See all</button>
+        </div>
+        <div id="home-activity"></div>
+      </div>
+    </section>
+
+    <!-- BOTS -->
+    <section id="view-bots" class="hidden">
+      <div class="sec-head" style="margin-top:0">
+        <h2>Bots</h2>
+        <button data-goto="account">Settings</button>
+      </div>
+      <div id="bots-list"></div>
+    </section>
+
+    <!-- ACTIVITY + ORDERS -->
+    <section id="view-activity" class="hidden">
+      <div class="seg">
+        <button id="seg-activity" class="active">Activity</button>
+        <button id="seg-orders">Orders</button>
+      </div>
+      <div id="activity-list"></div>
+      <div id="orders-list" class="hidden"></div>
+    </section>
+
+    <!-- ACCOUNT -->
+    <section id="view-account" class="hidden">
+      <div id="account-body"></div>
+    </section>
+  </main>
+
+  <!-- Sheet modal for Coin / Audit / Live Screen / Sell confirm -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden">
+    <div class="sheet" id="sheet-content"></div>
+  </div>
+
+  <nav class="tabbar" aria-label="Primary">
+    <button class="tab-btn active" data-tab="home"><span>&#x2302;</span><span>Home</span></button>
+    <button class="tab-btn" data-tab="bots"><span>&#x2699;</span><span>Bots</span></button>
+    <button class="tab-btn" data-tab="activity"><span>&#x26A1;</span><span>Activity</span></button>
+    <button class="tab-btn" data-tab="account"><span>&#x25CB;</span><span>Account</span></button>
+  </nav>
+
   <script src="config.js"></script>
-  <script src="links.js"></script>
   <script src="chart.js"></script>
   <script src="app.js"></script>
 </body>
