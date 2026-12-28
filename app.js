@@ -205,19 +205,99 @@
     return isNaN(d.getTime()) ? '—' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // Parse #t=<APP_TOKEN> or Supabase magic-link #access_token=... once and wipe from URL bar
-  function consumeHash() {
-    const h = window.location.hash || '';
-    if (!h) return;
-    const params = new URLSearchParams(h.slice(1));
-    if (params.get('t')) {
-      st.appToken = params.get('t').trim();
+  // Auth return errors picked up from the URL, shown on the sign-in screen at boot.
+  let authReturnError = '';
+
+  function appUrl() {
+    let path = window.location.pathname || '/';
+    const last = path.split('/').pop();
+    if (!path.endsWith('/') && !last.includes('.')) path += '/';
+    return window.location.origin + path;
+  }
+
+  function cleanUrl() {
+    history.replaceState(null, '', appUrl().slice(window.location.origin.length));
+  }
+
+  function saveSbSession(j) {
+    st.sbToken = String(j.access_token).trim();
+    localStorage.setItem('desk_sb_token', st.sbToken);
+    if (j.refresh_token) localStorage.setItem('desk_sb_refresh', j.refresh_token);
+    const em = j.user && j.user.email;
+    if (em) { st.sbEmail = em; localStorage.setItem('desk_sb_email', em); }
+  }
+
+  function authErrorText(params) {
+    const code = params.get('error_code') || '';
+    const desc = (params.get('error_description') || params.get('error') || '').replace(/\+/g, ' ');
+    if (code === 'otp_expired' || /expired|invalid/i.test(desc)) {
+      return 'That sign-in link expired or was already used. Send a new sign-in link.';
+    }
+    return 'Sign-in failed: ' + (desc || code || 'unknown error') + '. Send a new sign-in link.';
+  }
+
+  // Parse #t=<APP_TOKEN>, magic-link #access_token=..., ?code=..., ?token_hash=..., or auth errors
+  // (#error=... or ?error=...) once, then wipe them from the URL bar.
+  async function consumeHash() {
+    const key = CFG.SUPABASE_ANON_KEY || CFG.SUPABASE_PUBLISHABLE_KEY || '';
+    const hash = new URLSearchParams((window.location.hash || '').slice(1));
+    const query = new URLSearchParams(window.location.search || '');
+    const pick = (k) => hash.get(k) || query.get(k);
+
+    if (pick('t')) {
+      st.appToken = pick('t').trim();
       localStorage.setItem('desk_app_token', st.appToken);
-      history.replaceState(null, '', window.location.pathname + window.location.search);
-    } else if (params.get('access_token')) {
-      st.sbToken = params.get('access_token').trim();
-      localStorage.setItem('desk_sb_token', st.sbToken);
-      history.replaceState(null, '', window.location.pathname + window.location.search);
+      cleanUrl();
+      return;
+    }
+    if (pick('error') || pick('error_code') || pick('error_description')) {
+      authReturnError = authErrorText(hash.get('error') || hash.get('error_code') ? hash : query);
+      cleanUrl();
+      return;
+    }
+    if (pick('access_token')) {
+      saveSbSession({ access_token: pick('access_token'), refresh_token: pick('refresh_token') });
+      cleanUrl();
+      return;
+    }
+    if (query.get('token_hash')) {
+      const type = query.get('type') || 'magiclink';
+      cleanUrl();
+      try {
+        const r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/verify`, {
+          method: 'POST',
+          headers: { apikey: key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, token_hash: query.get('token_hash') })
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.access_token) throw new Error(j.error_description || j.msg || j.message || 'link could not be verified');
+        saveSbSession(j);
+      } catch (err) {
+        authReturnError = 'Sign-in failed: ' + err.message + '. Send a new sign-in link.';
+      }
+      return;
+    }
+    if (query.get('code')) {
+      const code = query.get('code');
+      cleanUrl();
+      const verifier = localStorage.getItem('desk_sb_pkce') || '';
+      if (!verifier) {
+        authReturnError = 'This sign-in link must be opened in the same browser that asked for it. Send a new sign-in link from this iPhone.';
+        return;
+      }
+      try {
+        const r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/token?grant_type=pkce`, {
+          method: 'POST',
+          headers: { apikey: key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+        });
+        const j = await r.json().catch(() => ({}));
+        localStorage.removeItem('desk_sb_pkce');
+        if (!r.ok || !j.access_token) throw new Error(j.error_description || j.msg || j.message || 'code could not be exchanged');
+        saveSbSession(j);
+      } catch (err) {
+        authReturnError = 'Sign-in failed: ' + err.message + '. Send a new sign-in link.';
+      }
     }
   }
 
@@ -271,10 +351,12 @@
       localStorage.setItem('desk_sb_email', email);
       return 'signed_in';
     }
-    const r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/otp`, {
+    // GoTrue reads the post-login redirect from the ?redirect_to= query string, not the JSON body.
+    const redirectTo = appUrl();
+    const r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/otp?redirect_to=${encodeURIComponent(redirectTo)}`, {
       method: 'POST',
       headers: { apikey: key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, create_user: true, email_redirect_to: window.location.origin + window.location.pathname })
+      body: JSON.stringify({ email, create_user: true })
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error_description || j.msg || 'Could not send magic link');
@@ -745,8 +827,9 @@ ${settingsGroupsHtml()}
   };
 
   // ---- Boot ----
+  (async () => {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
-  consumeHash();
+  await consumeHash();
   if (st.appToken && isLocalOrigin()) {
     st.transport = 'local';
     setTab('home');
@@ -756,7 +839,8 @@ ${settingsGroupsHtml()}
     setTab('home');
     refresh();
   } else {
-    showAuth('');
+    showAuth(authReturnError);
   }
   setInterval(() => { if (st.transport) refresh(); }, CFG.POLL_MS || 15000);
+  })();
 })();
